@@ -5,6 +5,7 @@ StatusBarLite/build/
 StatusBarLite/.gradle/
 StatusBarLite/local.properties
 *.apk
+*.apk.idsig
 *.aab
 *.dex
 *.class
@@ -12,6 +13,11 @@ StatusBarLite/local.properties
 *.keystore
 *.jks
 *.p12
+
+# Finished StatusBar Lite files written to a custom --dist-dir
+StatusBarLite-[0-9]*-source.zip
+StatusBarLite-[0-9]*-verification.txt
+StatusBarLite-[0-9]*.patch
 
 # Python and test caches
 __pycache__/
