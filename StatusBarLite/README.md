@@ -24,6 +24,8 @@
 
 ## 本地验证和回滚
 
+成品统一放在仓库根目录的 `dist/`：构建生成 APK，`record.py` 同时生成源码包、补丁和验证记录。若从独立工作树发布到主工作区，请给构建或打包命令加 `--dist-dir <主工作区的 dist 路径>`。本地签名密钥仍放在本模块的 `out/`。
+
 ```powershell
 python StatusBarLite/build.py --sdk F:/Android/Sdk
 python StatusBarLite/probe_host.py a5e09092

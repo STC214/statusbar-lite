@@ -16,16 +16,19 @@ def sha(data):
 
 base = Path(__file__).resolve().parent.parent
 project = base / "StatusBarLite"
-out = project / "out"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--sdk", required=True)
+parser.add_argument("--dist-dir", type=Path, default=base / "dist", help="directory for finished artifacts (default: project-root dist)")
 parser.add_argument("--serial", required=True)
 parser.add_argument("--expect-baseline", help="optional expected SHA-256 of the surrounding README.md")
 parser.add_argument("--inspect-existing", metavar="SHA256", help="check the exact installed candidate instead of rebuilding")
 args = parser.parse_args()
-out.mkdir(exist_ok=True)
+dist = args.dist_dir.resolve()
+if dist == project or project in dist.parents:
+    parser.error("--dist-dir must be outside the StatusBarLite source tree")
+dist.mkdir(parents=True, exist_ok=True)
 stem = artifact_stem()
-record = out / f"{stem}-verification.txt"
+record = dist / f"{stem}-verification.txt"
 files = sorted(p for p in project.rglob("*")
                if p.is_file() and all(x not in {"out", "__pycache__"} for x in p.relative_to(project).parts))
 
@@ -47,7 +50,7 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
     before = sha(baseline.read_bytes()) if baseline.exists() else None
     if args.expect_baseline is not None and before != args.expect_baseline.lower():
         raise SystemExit("Requested baseline fingerprint does not match")
-    apk = out / f"{stem}.apk"
+    apk = dist / f"{stem}.apk"
     if args.inspect_existing:
         if sha(apk.read_bytes()) != args.inspect_existing.lower():
             raise SystemExit("Existing APK does not match the requested digest")
@@ -58,7 +61,7 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
                 raise SystemExit("Existing APK contents did not pass the check")
         report.write("Exact candidate inspected without rebuilding. JVM test suite is not rerun in inspect-existing mode.\n")
     else:
-        capture(report, [sys.executable, str(project / "build.py"), "--sdk", args.sdk])
+        capture(report, [sys.executable, str(project / "build.py"), "--sdk", args.sdk, "--dist-dir", str(dist)])
     capture(report, [sys.executable, str(project / "probe_host.py"), args.serial])
     capture(report, ["powershell.exe", "-NoProfile", "-File", str(project / "rollback.ps1"), "-Serial", args.serial])
     report.write("Rollback check above was read-only. No module installation, restart, or UI test ran.\n")
@@ -75,7 +78,7 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
         if diff.returncode != 1 or not diff.stdout.startswith(b"diff --git "):
             raise RuntimeError(f"Cannot generate source patch for {name}: {diff.stderr!r}")
         chunks.append(diff.stdout)
-    patch = out / f"{stem}.patch"
+    patch = dist / f"{stem}.patch"
     patch.write_bytes(b"".join(chunks))
     with tempfile.TemporaryDirectory(prefix="statusbar-patch-") as check:
         capture(report, ["git", "apply", "--check", str(patch)], cwd=check)
@@ -84,7 +87,7 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
             restored = Path(check) / original.relative_to(base)
             if restored.read_bytes() != original.read_bytes():
                 raise RuntimeError(f"Source patch round trip changed {original}")
-    archive = out / f"{stem}-source.zip"
+    archive = dist / f"{stem}-source.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as source:
         for path in files:
             source.write(path, path.relative_to(base).as_posix())

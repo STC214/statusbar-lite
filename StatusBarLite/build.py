@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
+DIST = ROOT.parent / "dist"
 VERSIONS = {"api": "102.0.0", "service": "102.0.0", "interface": "102.0.0"}
 DIGESTS = {
     "api": "423484a6e1807e7a423c4b88fcd8176d104318259d91791877fed88fe91479d0",
@@ -57,6 +58,7 @@ def download(name, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", default=os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT"))
+    parser.add_argument("--dist-dir", type=Path, default=DIST, help="directory for finished artifacts (default: project-root dist)")
     parser.add_argument("--platform", default="android-37.0")
     parser.add_argument("--build-tools", default="37.0.0")
     args = parser.parse_args()
@@ -69,6 +71,8 @@ def main():
     d8 = tools / "lib" / "d8.jar"
     signing = tools / "lib" / "apksigner.jar"
     OUT.mkdir(exist_ok=True)
+    dist = args.dist_dir.resolve()
+    dist.mkdir(parents=True, exist_ok=True)
     keystore = OUT / "local-test.p12"
     with tempfile.TemporaryDirectory(prefix="statusbar-lite-") as directory:
         work = Path(directory)
@@ -124,7 +128,7 @@ def main():
             entry = apk.read("META-INF/xposed/java_init.list").decode().split()
             if entry != ["local.statusbar.lite.Entry"] or b"Llocal/statusbar/lite/Entry;" not in apk.read("classes.dex"):
                 raise ValueError("Missing Xposed entry point")
-        output = OUT / candidate.name
+        output = dist / candidate.name
         shutil.copyfile(candidate, output)
         print(f"APK: {output}\nSHA-256: {hashlib.sha256(output.read_bytes()).hexdigest()}")
 

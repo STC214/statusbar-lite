@@ -1,4 +1,5 @@
 # Android/JVM build output and local signing material
+/dist/
 StatusBarLite/out/
 StatusBarLite/build/
 StatusBarLite/.gradle/
