@@ -10,6 +10,7 @@ final class SettingsState<T> {
     record Write<T>(T backend, Policy.Config config, boolean reset) {}
 
     private final Map<T, Policy.Config> candidates = new LinkedHashMap<>();
+    private final String session = java.util.UUID.randomUUID().toString();
     private T active;
     private Write<T> pending;
     private long confirmedWrite;
@@ -53,4 +54,9 @@ final class SettingsState<T> {
     boolean busy() { return pending != null; }
     Policy.Config confirmed() { return confirmed; }
     long confirmedWrite() { return confirmedWrite; }
+    String session() { return session; }
+
+    boolean canRestoreDraft(String savedSession, long savedConfirmedWrite) {
+        return !session.equals(savedSession) || savedConfirmedWrite >= confirmedWrite;
+    }
 }

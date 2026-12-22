@@ -71,6 +71,8 @@ public final class SettingsApplication extends Application {
     String message() { return message; }
     Policy.Config confirmed() { return state.confirmed(); }
     long confirmedWrite() { return state.confirmedWrite(); }
+    String draftSession() { return state.session(); }
+    boolean canRestoreDraft(String session, long revision) { return state.canRestoreDraft(session, revision); }
     long noticeId() { return noticeId; }
     String writeNotice() { return writeNotice; }
 

@@ -405,7 +405,8 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         rendering = false;
     }
     private void restoreDraft(Bundle b) {
-        if (!b.getBoolean("dirty")) return;
+        if (!b.getBoolean("dirty")
+            || !bridge.canRestoreDraft(b.getString("draft_session"), b.getLong("draft_revision"))) return;
         render(new Policy.Config(b.getBoolean("rows"), b.getInt("height", 38), b.getBoolean("seconds"),
             b.getStringArrayList("icons") == null ? Set.of() : new LinkedHashSet<>(b.getStringArrayList("icons")),
             b.getBoolean("speed"), b.getBoolean("signals_left"), readLeftDraft(b)));
@@ -413,6 +414,8 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     }
     @Override public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out); out.putBoolean("dirty", dirty);
+        out.putString("draft_session", bridge.draftSession());
+        out.putLong("draft_revision", shownWrite);
         out.putInt("scroll_y", scroll.getScrollY());
         Policy.Config c = draft(); out.putBoolean("rows", c.rows()); out.putInt("height", c.height());
         out.putBoolean("seconds", c.seconds()); out.putBoolean("speed", c.speedSecondRow());
