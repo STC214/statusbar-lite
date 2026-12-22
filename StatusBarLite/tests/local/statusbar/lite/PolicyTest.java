@@ -16,7 +16,23 @@ public final class PolicyTest {
     public static void main(String[] args) {
         String ui = Policy.SYSTEM_UI;
         check(Policy.supports(ui, ui, 37, 202602260), "known SystemUI build");
-        check(!Policy.supports(ui, ui, 37, 202602261), "unknown build leaves host unchanged");
+        check(Policy.supports(ui, ui, 37, 202602261), "same SDK build is eligible for per-feature probing");
+        check(!Policy.supports(ui, ui, 37, 0), "invalid build denied");
+        check(Policy.settings(Map.of(Policy.LEFT_ICONS, Set.of("vpn", "unknown"))).leftIcons().equals(Set.of("vpn")),
+            "left icon preference independently filters unsupported slots");
+        check(Policy.rightUnblock(Set.of("vpn", "bluetooth"), Set.of("vpn")).equals(Set.of("bluetooth")),
+            "right force-show cannot duplicate a moved icon");
+        check(Policy.suppressRightDuplicate(Set.of("wifi"), "wifi", false)
+                && !Policy.suppressRightDuplicate(Set.of("mobile"), "wifi", false),
+            "keep the native Wi-Fi copy until the left Wi-Fi is present");
+        check(Policy.suppressRightDuplicate(Set.of("mobile"), "stacked_mobile", false)
+                && Policy.suppressRightDuplicate(Set.of("stacked_mobile"), "mobile", false)
+                && Policy.suppressRightDuplicate(Set.of("mobile"), "", true)
+                && !Policy.suppressRightDuplicate(Set.of("wifi"), "", true),
+            "mobile variants and isolated type badge only hide when left mobile exists");
+        check(Policy.settings(Map.of(Policy.SIGNALS_LEFT, true)).signalsLeft()
+                && Policy.settings(Map.of(Policy.SIGNALS_LEFT, true)).leftIcons().isEmpty(),
+            "legacy signal opt-in survives upgrade without moving other icons");
         check(!Policy.supports(ui, ui + ":aux", 37, 202602260), "secondary process denied");
         check(!Policy.supports(ui, ui, 36, 202602260), "wrong Android SDK denied");
         check(Policy.height(33) == 34 && Policy.height(38) == 38 && Policy.height(99) == 46, "row height bounds");

@@ -23,6 +23,8 @@ import java.util.Set;
 
 /** Compact, native settings screen for the SystemUI hooks. */
 public final class SettingsActivity extends Activity implements SettingsApplication.Observer {
+    private static final java.util.concurrent.atomic.AtomicBoolean RESTART_PENDING =
+        new java.util.concurrent.atomic.AtomicBoolean();
     private int INK, MUTED, ACCENT, SURFACE, PAGE, BORDER;
     private SettingsApplication bridge;
     private LinearLayout content;
@@ -31,10 +33,11 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     private CheckBox rows, seconds, speed, signalsLeft, darkMode;
     private SeekBar height;
     private final java.util.Map<String, CheckBox> icons = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, CheckBox> leftIcons = new java.util.LinkedHashMap<>();
     private boolean dirty, rendering;
     private long shownWrite;
     private boolean dark;
-    private long notifiedWrite;
+    private long seenNotice;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,6 +45,8 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         applyPalette();
         bridge = (SettingsApplication) getApplication();
+        shownWrite = bridge.confirmedWrite();
+        seenNotice = bridge.noticeId();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         content = new LinearLayout(this);
@@ -126,6 +131,13 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         speed = toggle(layout, "网速移至第二排", "在右侧第二排显示系统原生实时网速");
         speed.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
         content.addView(layout, spaced());
+        LinearLayout positions = section("状态栏图标移至左侧");
+        for (String[] option : Policy.LEFT_OPTIONS) {
+            CheckBox check = toggle(positions, option[1], "在解锁状态下显示在时钟旁");
+            check.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+            leftIcons.put(option[0], check);
+        }
+        content.addView(positions, spaced());
 
         LinearLayout appearance = section("外观");
         darkMode = toggle(appearance, "深色模式", "模块设置界面使用深色配色");
@@ -166,7 +178,7 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         reset.setTextColor(INK);
         reset.setAllCaps(false);
         reset.setBackground(shape(dark ? Color.rgb(55, 58, 66) : Color.rgb(232, 235, 240), 16, BORDER));
-        reset.setOnClickListener(view -> { dirty = false; bridge.save(new Policy.Config(false, 38, false, Set.of(), false), true); });
+        reset.setOnClickListener(view -> bridge.save(new Policy.Config(false, 38, false, Set.of(), false), true));
         actions.addView(reset, new LinearLayout.LayoutParams(0, -2, 1));
         Button save = new Button(this);
         save.setText("保存设置");
@@ -180,30 +192,94 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     }
 
     private void confirmSystemUiRestart() {
-        new AlertDialog.Builder(this)
-            .setTitle("重启 SystemUI？")
-            .setMessage("状态栏和导航栏会短暂消失，系统界面随后自动启动。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("重启", (dialog, which) -> restartSystemUi())
-            .show();
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(22), dp(22), dp(18));
+        panel.setBackground(shape(SURFACE, 24, BORDER));
+        TextView title = text("重启 SystemUI？", 20, INK, true);
+        title.setAccessibilityHeading(true);
+        panel.addView(title);
+        int warning = dark ? Color.rgb(255, 170, 122) : Color.rgb(152, 58, 30);
+        TextView rootNotice = text("需要 root 权限，请在授权弹窗中手动允许", 13, warning, true);
+        LinearLayout.LayoutParams noticeParams = new LinearLayout.LayoutParams(-1, -2);
+        noticeParams.topMargin = dp(8);
+        panel.addView(rootNotice, noticeParams);
+        TextView message = text("状态栏和导航栏会短暂消失，系统界面随后自动恢复。", 14, MUTED, false);
+        message.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(-1, -2);
+        messageParams.topMargin = dp(8);
+        panel.addView(message, messageParams);
+        LinearLayout actions = new LinearLayout(this);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
+        actionParams.topMargin = dp(22);
+        panel.addView(actions, actionParams);
+        int cancelBorder = dark ? Color.rgb(119, 128, 148) : Color.rgb(112, 121, 139);
+        Button cancel = restartDialogButton("取消", INK, PAGE, cancelBorder);
+        Button confirm = restartDialogButton("重启", dark ? PAGE : Color.WHITE,
+            dark ? ACCENT : Color.rgb(177, 63, 42), Color.TRANSPARENT);
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams confirmParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        confirmParams.setMarginStart(dp(10));
+        actions.addView(confirm, confirmParams);
+        AlertDialog confirmation = new AlertDialog.Builder(this)
+            .setView(panel)
+            .create();
+        cancel.setOnClickListener(view -> confirmation.dismiss());
+        confirm.setOnClickListener(view -> {
+            confirmation.dismiss();
+            restartSystemUi();
+        });
+        confirmation.setOnShowListener(ignored -> {
+            if (confirmation.getWindow() != null) {
+                confirmation.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                confirmation.getWindow().setDimAmount(0.52f);
+            }
+        });
+        confirmation.show();
+    }
+
+    private Button restartDialogButton(String label, int foreground, int background, int border) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTextColor(foreground);
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(Color.argb(48, Color.red(foreground),
+                Color.green(foreground), Color.blue(foreground))),
+            shape(background, 14, border), null));
+        return button;
     }
 
     private void restartSystemUi() {
+        if (!RESTART_PENDING.compareAndSet(false, true)) {
+            Toast.makeText(this, "正在等待上一次重启请求", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(this, "正在请求 root 重启 SystemUI…", Toast.LENGTH_SHORT).show();
         Thread worker = new Thread(() -> {
-            boolean success = false;
+            String notice = "重启失败：请检查 root 授权";
+            Process process = null;
             try {
-                Process process = new ProcessBuilder("su", "-c", "killall com.android.systemui")
-                    .redirectErrorStream(true).start();
-                process.getInputStream().readAllBytes();
-                success = process.waitFor() == 0;
-            } catch (Exception ignored) {
-                // Report the outcome on the UI thread below.
+                process = new ProcessBuilder("su", "-c", "killall com.android.systemui")
+                    .redirectErrorStream(true).redirectOutput(new java.io.File("/dev/null")).start();
+                if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                    notice = "等待 root 响应超时，请确认授权后重试";
+                } else if (process.exitValue() == 0) {
+                    notice = "SystemUI 重启命令已执行";
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (java.io.IOException | RuntimeException ignored) {
+                // Report the failure without blocking the settings screen.
+            } finally {
+                try { if (process != null && process.isAlive()) process.destroyForcibly(); }
+                finally { RESTART_PENDING.set(false); }
             }
-            boolean result = success;
-            runOnUiThread(() -> Toast.makeText(this,
-                result ? "SystemUI 重启命令已执行" : "重启失败：检查 root 授权和 killall 命令",
-                Toast.LENGTH_LONG).show());
+            String result = notice;
+            runOnUiThread(() -> Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show());
         }, "StatusBarLite-SystemUI-restart");
         worker.start();
     }
@@ -259,14 +335,17 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     }
     private Policy.Config draft() {
         Set<String> selected = new LinkedHashSet<>();
+        Set<String> left = new LinkedHashSet<>();
         for (var entry : icons.entrySet()) if (entry.getValue().isChecked()) selected.add(entry.getKey());
+        for (var entry : leftIcons.entrySet()) if (entry.getValue().isChecked()) left.add(entry.getKey());
         return new Policy.Config(rows.isChecked(), 34 + height.getProgress(), seconds.isChecked(), selected,
-            speed.isChecked(), signalsLeft.isChecked());
+            speed.isChecked(), signalsLeft.isChecked(), left);
     }
     private void render(Policy.Config value) {
         rendering = true;
         rows.setChecked(value.rows()); seconds.setChecked(value.seconds()); speed.setChecked(value.speedSecondRow());
         signalsLeft.setChecked(value.signalsLeft());
+        for (var entry : leftIcons.entrySet()) entry.getValue().setChecked(value.leftIcons().contains(entry.getKey()));
         speed.setEnabled(value.rows()); height.setProgress(value.height() - 34);
         for (var entry : icons.entrySet()) entry.getValue().setChecked(value.icons().contains(entry.getKey()));
         rendering = false;
@@ -275,7 +354,7 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         if (!b.getBoolean("dirty")) return;
         render(new Policy.Config(b.getBoolean("rows"), b.getInt("height", 38), b.getBoolean("seconds"),
             b.getStringArrayList("icons") == null ? Set.of() : new LinkedHashSet<>(b.getStringArrayList("icons")),
-            b.getBoolean("speed"), b.getBoolean("signals_left")));
+            b.getBoolean("speed"), b.getBoolean("signals_left"), readLeftDraft(b)));
         dirty = true;
     }
     @Override public void onSaveInstanceState(Bundle out) {
@@ -283,17 +362,19 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         Policy.Config c = draft(); out.putBoolean("rows", c.rows()); out.putInt("height", c.height());
         out.putBoolean("seconds", c.seconds()); out.putBoolean("speed", c.speedSecondRow());
         out.putBoolean("signals_left", c.signalsLeft());
+        out.putStringArrayList(Policy.LEFT_ICONS, new java.util.ArrayList<>(c.leftIcons()));
         out.putStringArrayList("icons", new java.util.ArrayList<>(c.icons()));
+    }
+    private static Set<String> readLeftDraft(Bundle state) {
+        var values = state.getStringArrayList(Policy.LEFT_ICONS);
+        return values == null ? Set.of() : new LinkedHashSet<>(values);
     }
     @Override protected void onDestroy() { bridge.forget(this); super.onDestroy(); }
     @Override public void changed() {
         status.setText(bridge.message());
-        if (!bridge.busy() && bridge.confirmedWrite() > notifiedWrite) {
-            notifiedWrite = bridge.confirmedWrite();
-            String notice = bridge.message().contains("澶辫触") ? "保存失败，请检查模块连接后重试"
-                : bridge.message().contains("榛樿") ? "默认设置已恢复，重启 SystemUI 后生效"
-                : "设置已保存，重启 SystemUI 后生效";
-            Toast.makeText(this, notice, Toast.LENGTH_SHORT).show();
+        if (bridge.noticeId() != seenNotice) {
+            seenNotice = bridge.noticeId();
+            Toast.makeText(this, bridge.writeNotice(), Toast.LENGTH_SHORT).show();
         }
         if (!bridge.busy() && (!dirty || bridge.confirmedWrite() != shownWrite)) {
             render(bridge.confirmed()); dirty = false; shownWrite = bridge.confirmedWrite();

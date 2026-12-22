@@ -16,6 +16,12 @@ final class Policy {
     static final String SECONDS = "seconds";
     static final String SPEED_ROW = "speed_second_row";
     static final String SIGNALS_LEFT = "signals_left";
+    static final String LEFT_ICONS = "left_icons";
+    static final String[][] LEFT_OPTIONS = {
+        {"vpn", "VPN"}, {"bluetooth", "蓝牙"}, {"bluetooth_handsfree_battery", "蓝牙电量"},
+        {"alarm_clock", "闹钟"}, {"location", "定位"}, {"volume", "静音 / 振动"},
+        {"zen", "勿扰"}, {"nfc", "NFC"}, {"headset", "有线耳机"}, {"wireless_headset", "无线耳机"}
+    };
     static final String ICONS = "force_icons";
     static final long HOST_VERSION = 202602260L;
     static final String[][] OPTIONS = {
@@ -30,7 +36,7 @@ final class Policy {
     private Policy() {}
 
     static boolean supports(String pkg, String process, int sdk, long version) {
-        return SYSTEM_UI.equals(pkg) && SYSTEM_UI.equals(process) && sdk == 37 && version == HOST_VERSION;
+        return SYSTEM_UI.equals(pkg) && SYSTEM_UI.equals(process) && sdk == 37 && version > 0;
     }
 
     static int height(int value) { return Math.max(34, Math.min(46, value)); }
@@ -41,8 +47,30 @@ final class Policy {
         return Collections.unmodifiableSet(valid);
     }
 
+    static Set<String> leftIcons(Set<?> raw) {
+        Set<String> valid = new LinkedHashSet<>();
+        if (raw != null) for (String[] option : LEFT_OPTIONS) if (raw.contains(option[0])) valid.add(option[0]);
+        return Collections.unmodifiableSet(valid);
+    }
+
+    static Set<String> rightUnblock(Set<String> selected, Set<String> moved) {
+        if (Collections.disjoint(selected, moved)) return selected;
+        Set<String> right = new LinkedHashSet<>(selected);
+        right.removeAll(moved);
+        return right;
+    }
+
+    static boolean suppressRightDuplicate(Set<String> left, String slot, boolean separateBadge) {
+        boolean leftMobile = left.contains("mobile") || left.contains("stacked_mobile");
+        if (separateBadge) return leftMobile;
+        return left.contains(slot) || leftMobile && (slot.equals("mobile") || slot.equals("stacked_mobile"));
+    }
+
     record Config(boolean rows, int height, boolean seconds, Set<String> icons, boolean speedSecondRow,
-                  boolean signalsLeft) {
+                  boolean signalsLeft, Set<String> leftIcons) {
+        Config(boolean rows, int height, boolean seconds, Set<String> icons, boolean speedSecondRow, boolean signalsLeft) {
+            this(rows, height, seconds, icons, speedSecondRow, signalsLeft, Set.of());
+        }
         Config(boolean rows, int height, boolean seconds, Set<String> icons, boolean speedSecondRow) {
             this(rows, height, seconds, icons, speedSecondRow, false);
         }
@@ -52,6 +80,7 @@ final class Policy {
         Config {
             height = Policy.height(height);
             icons = selected(icons);
+            leftIcons = Policy.leftIcons(leftIcons);
         }
     }
 
@@ -61,7 +90,8 @@ final class Policy {
             Boolean.TRUE.equals(values.get(SECONDS)),
             values.get(ICONS) instanceof Set<?> slots ? selected(slots) : Set.of(),
             Boolean.TRUE.equals(values.get(SPEED_ROW)),
-            Boolean.TRUE.equals(values.get(SIGNALS_LEFT)));
+            Boolean.TRUE.equals(values.get(SIGNALS_LEFT)),
+            values.get(LEFT_ICONS) instanceof Set<?> left ? leftIcons(left) : Set.of());
     }
 
     static String secondRowSpeed(boolean hostVisible, boolean hostBlocked, CharSequence number, CharSequence unit) {

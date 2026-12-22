@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.statusbar.lite" android:versionCode="6" android:versionName="0.1.5">
+    package="local.statusbar.lite" android:versionCode="9" android:versionName="0.1.8">
     <uses-sdk android:minSdkVersion="37" android:targetSdkVersion="37" />
     <application android:name=".SettingsApplication" android:label="状态栏 Lite" android:description="@string/module_description"
         android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"

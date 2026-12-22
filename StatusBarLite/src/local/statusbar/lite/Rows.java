@@ -35,6 +35,8 @@ final class Rows {
     private WeakReference<Object> window = new WeakReference<>(null);
     private WeakReference<View> pendingHome = new WeakReference<>(null);
     private WeakReference<View> activeHome = new WeakReference<>(null);
+    private WeakReference<View> homeView = new WeakReference<>(null);
+    private boolean nativeHomeState = true;
     private Method refreshHeight;
     private final Runnable refresh = this::refreshWindow;
     private boolean ready;
@@ -53,6 +55,8 @@ final class Rows {
         Method attach = Entry.method(phone, "onAttachedToWindow");
         Method configuration = Entry.method(phone, "onConfigurationChanged", Configuration.class);
         Method cutout = Entry.method(phone, "updateCutoutLocation");
+        Method setState = Entry.method(Entry.type(host, "statusbar.StatusBarStateControllerImpl"),
+            "setState", int.class, boolean.class);
         Class<?> bar = Entry.type(host, "statusbar.window.StatusBarWindowControllerImpl");
         Class<?> barState = Entry.type(host, "statusbar.window.StatusBarWindowControllerImpl$State");
         Field windowContext = Entry.field(bar, "mContext");
@@ -92,12 +96,29 @@ final class Rows {
                     ? ((int) chain.getArgs().get(1) == Surface.ROTATION_0 || (int) chain.getArgs().get(1) == Surface.ROTATION_180)
                     : Entry.portrait(context);
                 View active = activeHome.get();
-                return Policy.resizeWindow(active != null && active.isAttachedToWindow(), Entry.mainDisplay(context), portrait)
+                return Policy.resizeWindow(active != null && active.isAttachedToWindow() && nativeHomeState,
+                    Entry.mainDisplay(context), portrait)
                     ? Math.max(px, Math.round(height * context.getResources().getDisplayMetrics().density)) : nativeHeight;
             }));
             installed.add(entry.intercept(attach, chain -> {
                 Object result = chain.proceed();
-                if (ready && chain.getThisObject() instanceof View view) applySafely(view);
+                if (ready && chain.getThisObject() instanceof View view && Entry.mainDisplay(view)) {
+                    homeView = new WeakReference<>(view);
+                    applySafely(view);
+                }
+                return result;
+            }));
+            installed.add(entry.intercept(setState, chain -> {
+                Object result = chain.proceed();
+                if (ready && Boolean.TRUE.equals(result) && Looper.myLooper() == Looper.getMainLooper()) {
+                    nativeHomeState = ((int) chain.getArgs().get(0)) == 0; // SHADE, not KEYGUARD or SHADE_LOCKED.
+                    View view = homeView.get();
+                    if (view != null) main.post(() -> {
+                        if (homeView.get() != view) return;
+                        if (nativeHomeState) applySafely(view);
+                        else restoreSafely(view);
+                    });
+                }
                 return result;
             }));
             installed.add(entry.intercept(configuration, chain -> {
@@ -134,7 +155,7 @@ final class Rows {
     }
 
     private void applySafely(View root) {
-        if (!root.isAttachedToWindow() || !Entry.mainDisplay(root) || !Entry.portrait(root.getContext())
+        if (!nativeHomeState || !root.isAttachedToWindow() || !Entry.mainDisplay(root) || !Entry.portrait(root.getContext())
             || rejected.containsKey(root)) return;
         if (window.get() == null) {
             pendingHome = new WeakReference<>(root);

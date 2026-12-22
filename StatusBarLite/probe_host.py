@@ -28,7 +28,11 @@ cases = {
     "statusbar.window.StatusBarWindowControllerImpl": r'^\.method.*(?:Height|apply)|SystemBarUtils;->getStatusBarHeight|^\.field.*(?:[Hh]eight|mContext)',
     "statusbar.views.MiuiClock": r'^\.method.*(?:Time|Clock|Attach)|^\.field.*[Ss]econd',
     "statusbar.views.NetworkSpeedView": r'^\.method.*(?:setNetworkSpeed|setBlocked|setVisibilityByController|onDarkChanged|onAttachedToWindow)|^\.field.*(?:mBlocked|mVisible|mSlot|mNetworkSpeed|[Cc]olor)',
-    "statusbar.phone.ui.StatusBarIconControllerImpl": r'^\.method.*(?:setNetworkSpeedIcon|refreshIconGroup)',
+    "statusbar.phone.ui.StatusBarIconControllerImpl": r'^\.method.*(?:setNetworkSpeedIcon|refreshIconGroup|addIconGroup|removeIconGroup)',
+    "statusbar.StatusBarStateControllerImpl": r'^\.method.*setState',
+    "statusbar.phone.ui.TintedIconManager$Factory": r'^\.method.*createMiuiIconManager',
+    "statusbar.phone.ui.DarkIconManager": r'^\.method.*onIconAdded',
+    "statusbar.phone.MiuiLightDarkIconManager": r'^\.method.*onIconAdded',
 }
 required = {
     "statusbar.phone.MiuiPhoneStatusBarView": ("mStatusBarLeftContainer:Landroid/view/View;", "mSystemIconArea:Landroid/view/View;",
@@ -41,7 +45,13 @@ required = {
         "SystemBarUtils;->getStatusBarHeight(Landroid/content/Context;)I", "SystemBarUtils;->getStatusBarHeightForRotation(Landroid/content/Context;I)I"),
     "statusbar.views.MiuiClock": ("onAttachedToWindow()V", "updateTime()V"),
     "statusbar.views.NetworkSpeedView": ("setNetworkSpeed(Ljava/lang/String;Ljava/lang/String;)V", "setBlocked(Z)V", "setVisibilityByController(Z)V"),
-    "statusbar.phone.ui.StatusBarIconControllerImpl": ("setNetworkSpeedIcon(",),
+    "statusbar.phone.ui.StatusBarIconControllerImpl": ("setNetworkSpeedIcon(", "addIconGroup(", "removeIconGroup("),
+    "statusbar.StatusBarStateControllerImpl": ("setState(IZ)Z",),
+    "statusbar.phone.ui.TintedIconManager$Factory": (
+        "createMiuiIconManager(Landroid/view/ViewGroup;Lcom/android/systemui/statusbar/phone/StatusBarLocation;ZI)",
+    ),
+    "statusbar.phone.ui.DarkIconManager": ("onIconAdded(ILjava/lang/String;ZLcom/android/systemui/statusbar/phone/StatusBarIconHolder;)V",),
+    "statusbar.phone.MiuiLightDarkIconManager": ("onIconAdded(ILjava/lang/String;ZLcom/android/systemui/statusbar/phone/StatusBarIconHolder;)V",),
 }
 details = {
     "statusbar.phone.MiuiPhoneStatusBarView": ("updateCutoutLocation", "updateNotificationIconAreaInnnerParent", "onConfigurationChanged"),
@@ -59,9 +69,9 @@ with tempfile.TemporaryDirectory(prefix="statusbar-host-") as directory:
     sdk = subprocess.check_output(adb + ["shell", "getprop", "ro.build.version.sdk"], text=True).strip()
     package = subprocess.check_output(adb + ["shell", "dumpsys", "package", "com.android.systemui"], text=True)
     version = re.search(r"\bversionCode=(\d+)", package)
-    if sdk != "37" or version is None or version.group(1) != "202602260":
-        raise SystemExit(f"Unexpected phone baseline: SDK={sdk}; SystemUI versionCode={version.group(1) if version else '?'}")
-    print(f"Expected phone baseline: SDK={sdk}; SystemUI versionCode={version.group(1)}", flush=True)
+    if sdk != "37" or version is None or int(version.group(1)) <= 0:
+        raise SystemExit(f"Unsupported phone baseline: SDK={sdk}; SystemUI versionCode={version.group(1) if version else '?'}")
+    print(f"Probing phone baseline: SDK={sdk}; SystemUI versionCode={version.group(1)}", flush=True)
     subprocess.run(adb + ["pull", app.removeprefix("package:"), str(apk)], check=True)
     with apk.open("rb") as data:
         print("Host APK SHA-256 " + hashlib.file_digest(data, "sha256").hexdigest(), flush=True)

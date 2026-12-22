@@ -22,6 +22,8 @@ public final class SettingsApplication extends Application {
     private final Set<Observer> observers = new LinkedHashSet<>();
     private final SettingsState<XposedService> state = new SettingsState<>();
     private final Map<XposedService, SharedPreferences> preferencesByService = new HashMap<>();
+    private long noticeId;
+    private String writeNotice = "";
     private String message = "等待 LSPosed / Vector（libxposed API 102）连接。";
 
     @Override public void onCreate() {
@@ -69,10 +71,16 @@ public final class SettingsApplication extends Application {
     String message() { return message; }
     Policy.Config confirmed() { return state.confirmed(); }
     long confirmedWrite() { return state.confirmedWrite(); }
+    long noticeId() { return noticeId; }
+    String writeNotice() { return writeNotice; }
 
     void save(Policy.Config config, boolean reset) {
         var write = state.begin(config, reset);
-        if (write == null) return;
+        if (write == null) {
+            postNotice(state.busy() ? "正在保存，请稍候" : "框架未连接，草稿已保留");
+            publish();
+            return;
+        }
         SharedPreferences destination = preferencesByService.get(write.backend());
         message = "正在向框架保存…";
         publish();
@@ -85,6 +93,7 @@ public final class SettingsApplication extends Application {
                     .putBoolean(Policy.SECONDS, config.seconds())
                     .putBoolean(Policy.SPEED_ROW, config.speedSecondRow())
                     .putBoolean(Policy.SIGNALS_LEFT, config.signalsLeft())
+                    .putStringSet(Policy.LEFT_ICONS, new LinkedHashSet<>(config.leftIcons()))
                     .putStringSet(Policy.ICONS, new LinkedHashSet<>(config.icons()));
                 ok = editor.commit();
             } catch (RuntimeException error) {
@@ -96,15 +105,19 @@ public final class SettingsApplication extends Application {
                 if (committed) {
                     message = reset ? "已恢复默认；重启系统界面后移除本模块改动。"
                         : "已保存；请重新启动系统界面。";
+                    postNotice(reset ? "默认设置已恢复" : "设置已保存");
                 } else {
                     // RemotePreferences updates its local cache before sending the RPC.
                     // Keep the last acknowledged snapshot, not the cache after a failed write.
                     message = "框架未确认保存，已保留草稿。请重试。";
+                    postNotice("保存失败，草稿已保留");
                 }
                 publish();
             });
         });
     }
+
+    private void postNotice(String notice) { writeNotice = notice; noticeId++; }
 
     private void publish() { for (Observer observer : List.copyOf(observers)) observer.changed(); }
 }

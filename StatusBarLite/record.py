@@ -1,7 +1,6 @@
 """Collect real build/host evidence and publish a verified source bundle and patch."""
 
 import argparse
-import difflib
 import hashlib
 from pathlib import Path
 import subprocess
@@ -68,16 +67,23 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
     for path in files:
         name = path.relative_to(base).as_posix()
         source_manifest.append(f"{sha(path.read_bytes())}  {name}")
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        chunks.extend(difflib.unified_diff([], lines, fromfile="/dev/null", tofile=f"b/{name}"))
+        diff = subprocess.run(
+            ["git", "-c", "core.autocrlf=false", "diff", "--no-index", "--binary", "--no-textconv",
+             "--", "/dev/null", name],
+            cwd=base, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if diff.returncode != 1 or not diff.stdout.startswith(b"diff --git "):
+            raise RuntimeError(f"Cannot generate source patch for {name}: {diff.stderr!r}")
+        chunks.append(diff.stdout)
     patch = out / f"{stem}.patch"
-    patch.write_text("".join(chunks), encoding="utf-8", newline="\n")
+    patch.write_bytes(b"".join(chunks))
     with tempfile.TemporaryDirectory(prefix="statusbar-patch-") as check:
         capture(report, ["git", "apply", "--check", str(patch)], cwd=check)
         capture(report, ["git", "apply", str(patch)], cwd=check)
         for original in files:
             restored = Path(check) / original.relative_to(base)
-            assert restored.read_text(encoding="utf-8") == original.read_text(encoding="utf-8"), str(original)
+            if restored.read_bytes() != original.read_bytes():
+                raise RuntimeError(f"Source patch round trip changed {original}")
     archive = out / f"{stem}-source.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as source:
         for path in files:
@@ -94,6 +100,8 @@ with record.open("w", encoding="utf-8", newline="\n") as report:
     report.write("\nCandidate SHA-256 " + sha(apk.read_bytes()) + "\n")
     report.write("Patch SHA-256 " + sha(patch.read_bytes()) + "\n")
     report.write("Source ZIP SHA-256 " + sha(archive.read_bytes()) + "\n")
-    report.write("Source inputs:\n" + "\n".join(source_manifest) + "\n")
+    source_inventory = ("\n".join(source_manifest) + "\n").encode("utf-8")
+    report.write("Source snapshot SHA-256 " + sha(source_inventory) + "\n")
+    report.write("Source inputs:\n" + source_inventory.decode("utf-8"))
 
 print(record)
