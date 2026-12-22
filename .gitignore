@@ -1,0 +1,33 @@
+# Android/JVM build output and local signing material
+StatusBarLite/out/
+StatusBarLite/build/
+StatusBarLite/.gradle/
+StatusBarLite/local.properties
+*.apk
+*.aab
+*.dex
+*.class
+*.jar
+*.keystore
+*.jks
+*.p12
+
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# IDE and operating-system files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs and transient files
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo

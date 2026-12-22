@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package local.statusbar.lite;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/** Compact, native settings screen for the SystemUI hooks. */
+public final class SettingsActivity extends Activity implements SettingsApplication.Observer {
+    private int INK, MUTED, ACCENT, SURFACE, PAGE, BORDER;
+    private SettingsApplication bridge;
+    private LinearLayout content;
+    private TextView status;
+    private TextView heightValue;
+    private CheckBox rows, seconds, speed, signalsLeft, darkMode;
+    private SeekBar height;
+    private final java.util.Map<String, CheckBox> icons = new java.util.LinkedHashMap<>();
+    private boolean dirty, rendering;
+    private long shownWrite;
+    private boolean dark;
+    private long notifiedWrite;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        dark = getPreferences(MODE_PRIVATE).getBoolean("dark_mode",
+            (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
+        applyPalette();
+        bridge = (SettingsApplication) getApplication();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(PAGE);
+        scroll.addView(content);
+        setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                | android.view.WindowInsets.Type.displayCutout());
+            content.setPadding(dp(18) + safe.left, dp(14) + safe.top,
+                dp(18) + safe.right, dp(24) + safe.bottom);
+            return insets;
+        });
+        build();
+        if (state != null) restoreDraft(state);
+        bridge.observe(this);
+    }
+
+    private void build() {
+        LinearLayout hero = card();
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(getResources().getIdentifier("ic_launcher", "mipmap", getPackageName()));
+        icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        icon.setBackground(shape(Color.WHITE, 18, Color.TRANSPARENT));
+        icon.setClipToOutline(true);
+        hero.addView(icon, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        LinearLayout title = new LinearLayout(this);
+        title.setOrientation(LinearLayout.VERTICAL);
+        title.setPadding(dp(14), 0, 0, 0);
+        title.addView(text("状态栏 Lite", 21, INK, true));
+        title.addView(text("双排 · 显秒 · 图标与网速布局", 12, MUTED, false));
+        hero.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button restart = new Button(this);
+        restart.setText("重启 SystemUI");
+        restart.setTextSize(12);
+        restart.setTextColor(Color.WHITE);
+        restart.setAllCaps(false);
+        restart.setPadding(dp(10), 0, dp(10), 0);
+        restart.setBackground(shape(ACCENT, 16, ACCENT));
+        restart.setOnClickListener(view -> confirmSystemUiRestart());
+        LinearLayout.LayoutParams restartParams = new LinearLayout.LayoutParams(-2, dp(42));
+        restartParams.leftMargin = dp(8);
+        hero.addView(restart, restartParams);
+        content.addView(hero, spaced());
+
+        LinearLayout stateCard = card();
+        stateCard.setOrientation(LinearLayout.VERTICAL);
+        stateCard.addView(text("运行状态", 14, INK, true));
+        status = text("正在读取 LSPosed 状态…", 13, MUTED, false);
+        status.setPadding(0, dp(7), 0, 0);
+        stateCard.addView(status);
+        content.addView(stateCard, spaced());
+
+        LinearLayout layout = section("布局与网速");
+        rows = toggle(layout, "双排状态栏", "为主状态栏增加第二排布局");
+        rows.setOnCheckedChangeListener((button, checked) -> { if (!rendering) { dirty = true; speed.setEnabled(checked); } });
+        LinearLayout heightLine = new LinearLayout(this);
+        heightLine.setGravity(Gravity.CENTER_VERTICAL);
+        heightLine.addView(text("状态栏高度", 14, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        heightValue = text("38 dp", 13, ACCENT, true);
+        heightLine.addView(heightValue);
+        layout.addView(heightLine);
+        height = new SeekBar(this);
+        height.setMax(12);
+        height.setProgress(4);
+        height.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        height.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        height.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                heightValue.setText((34 + value) + " dp");
+                if (user && !rendering) dirty = true;
+            }
+        });
+        layout.addView(height);
+        signalsLeft = toggle(layout, "Wi-Fi 与移动信号移至左侧", "将连接图标放到时钟旁，为右侧状态图标留出空间");
+        signalsLeft.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        speed = toggle(layout, "网速移至第二排", "在右侧第二排显示系统原生实时网速");
+        speed.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        content.addView(layout, spaced());
+
+        LinearLayout appearance = section("外观");
+        darkMode = toggle(appearance, "深色模式", "模块设置界面使用深色配色");
+        darkMode.setChecked(dark);
+        darkMode.setOnCheckedChangeListener((button, checked) -> {
+            if (dark != checked) {
+                dark = checked;
+                getPreferences(MODE_PRIVATE).edit().putBoolean("dark_mode", dark).apply();
+                recreate();
+            }
+        });
+        content.addView(appearance, spaced());
+
+        LinearLayout clock = section("时钟");
+        seconds = toggle(clock, "显示时钟秒数", "秒数随系统时钟更新");
+        seconds.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        content.addView(clock, spaced());
+
+        LinearLayout system = section("状态栏图标");
+        system.addView(text("解除选中图标的显示限制；是否出现仍由系统状态决定。", 12, MUTED, false));
+        for (String[] option : Policy.OPTIONS) {
+            CheckBox check = new CheckBox(this);
+            check.setText(option[1]);
+            check.setTextColor(INK);
+            check.setTextSize(14);
+            check.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            check.setPadding(dp(2), dp(1), 0, dp(1));
+            check.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+            icons.put(option[0], check);
+            system.addView(check);
+        }
+        content.addView(system, spaced());
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        Button reset = new Button(this);
+        reset.setText("恢复默认");
+        reset.setTextColor(INK);
+        reset.setAllCaps(false);
+        reset.setBackground(shape(dark ? Color.rgb(55, 58, 66) : Color.rgb(232, 235, 240), 16, BORDER));
+        reset.setOnClickListener(view -> { dirty = false; bridge.save(new Policy.Config(false, 38, false, Set.of(), false), true); });
+        actions.addView(reset, new LinearLayout.LayoutParams(0, -2, 1));
+        Button save = new Button(this);
+        save.setText("保存设置");
+        save.setTextColor(Color.WHITE);
+        save.setBackground(shape(ACCENT, 16, ACCENT));
+        save.setOnClickListener(view -> bridge.save(draft(), false));
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(48), 1);
+        saveParams.leftMargin = dp(10);
+        actions.addView(save, saveParams);
+        content.addView(actions, spaced());
+    }
+
+    private void confirmSystemUiRestart() {
+        new AlertDialog.Builder(this)
+            .setTitle("重启 SystemUI？")
+            .setMessage("状态栏和导航栏会短暂消失，系统界面随后自动启动。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重启", (dialog, which) -> restartSystemUi())
+            .show();
+    }
+
+    private void restartSystemUi() {
+        Toast.makeText(this, "正在请求 root 重启 SystemUI…", Toast.LENGTH_SHORT).show();
+        Thread worker = new Thread(() -> {
+            boolean success = false;
+            try {
+                Process process = new ProcessBuilder("su", "-c", "killall com.android.systemui")
+                    .redirectErrorStream(true).start();
+                process.getInputStream().readAllBytes();
+                success = process.waitFor() == 0;
+            } catch (Exception ignored) {
+                // Report the outcome on the UI thread below.
+            }
+            boolean result = success;
+            runOnUiThread(() -> Toast.makeText(this,
+                result ? "SystemUI 重启命令已执行" : "重启失败：检查 root 授权和 killall 命令",
+                Toast.LENGTH_LONG).show());
+        }, "StatusBarLite-SystemUI-restart");
+        worker.start();
+    }
+
+    private LinearLayout section(String heading) {
+        LinearLayout box = card();
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text(heading, 16, INK, true));
+        return box;
+    }
+    private void applyPalette() {
+        PAGE = dark ? Color.rgb(18, 20, 25) : Color.rgb(247, 247, 249);
+        SURFACE = dark ? Color.rgb(31, 34, 42) : Color.WHITE;
+        INK = dark ? Color.rgb(239, 241, 245) : Color.rgb(34, 38, 47);
+        MUTED = dark ? Color.rgb(165, 171, 183) : Color.rgb(112, 119, 132);
+        ACCENT = dark ? Color.rgb(255, 133, 103) : Color.rgb(226, 91, 63);
+        BORDER = dark ? Color.rgb(57, 61, 72) : Color.rgb(235, 236, 239);
+        getWindow().setStatusBarColor(PAGE);
+        getWindow().setNavigationBarColor(PAGE);
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
+    private CheckBox toggle(LinearLayout parent, String label, String hint) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text(label, 14, INK, true));
+        words.addView(text(hint, 12, MUTED, false));
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        CheckBox check = new CheckBox(this);
+        check.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        row.addView(check);
+        parent.addView(row);
+        return check;
+    }
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(16), dp(15), dp(16), dp(15));
+        box.setBackground(shape(SURFACE, 20, BORDER));
+        return box;
+    }
+    private GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius));
+        if (stroke != Color.TRANSPARENT) d.setStroke(dp(1), stroke);
+        return d;
+    }
+    private LinearLayout.LayoutParams spaced() { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(12); return p; }
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD); return v;
+    }
+    private Policy.Config draft() {
+        Set<String> selected = new LinkedHashSet<>();
+        for (var entry : icons.entrySet()) if (entry.getValue().isChecked()) selected.add(entry.getKey());
+        return new Policy.Config(rows.isChecked(), 34 + height.getProgress(), seconds.isChecked(), selected,
+            speed.isChecked(), signalsLeft.isChecked());
+    }
+    private void render(Policy.Config value) {
+        rendering = true;
+        rows.setChecked(value.rows()); seconds.setChecked(value.seconds()); speed.setChecked(value.speedSecondRow());
+        signalsLeft.setChecked(value.signalsLeft());
+        speed.setEnabled(value.rows()); height.setProgress(value.height() - 34);
+        for (var entry : icons.entrySet()) entry.getValue().setChecked(value.icons().contains(entry.getKey()));
+        rendering = false;
+    }
+    private void restoreDraft(Bundle b) {
+        if (!b.getBoolean("dirty")) return;
+        render(new Policy.Config(b.getBoolean("rows"), b.getInt("height", 38), b.getBoolean("seconds"),
+            b.getStringArrayList("icons") == null ? Set.of() : new LinkedHashSet<>(b.getStringArrayList("icons")),
+            b.getBoolean("speed"), b.getBoolean("signals_left")));
+        dirty = true;
+    }
+    @Override public void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out); out.putBoolean("dirty", dirty);
+        Policy.Config c = draft(); out.putBoolean("rows", c.rows()); out.putInt("height", c.height());
+        out.putBoolean("seconds", c.seconds()); out.putBoolean("speed", c.speedSecondRow());
+        out.putBoolean("signals_left", c.signalsLeft());
+        out.putStringArrayList("icons", new java.util.ArrayList<>(c.icons()));
+    }
+    @Override protected void onDestroy() { bridge.forget(this); super.onDestroy(); }
+    @Override public void changed() {
+        status.setText(bridge.message());
+        if (!bridge.busy() && bridge.confirmedWrite() > notifiedWrite) {
+            notifiedWrite = bridge.confirmedWrite();
+            String notice = bridge.message().contains("澶辫触") ? "保存失败，请检查模块连接后重试"
+                : bridge.message().contains("榛樿") ? "默认设置已恢复，重启 SystemUI 后生效"
+                : "设置已保存，重启 SystemUI 后生效";
+            Toast.makeText(this, notice, Toast.LENGTH_SHORT).show();
+        }
+        if (!bridge.busy() && (!dirty || bridge.confirmedWrite() != shownWrite)) {
+            render(bridge.confirmed()); dirty = false; shownWrite = bridge.confirmedWrite();
+        }
+    }
+}
