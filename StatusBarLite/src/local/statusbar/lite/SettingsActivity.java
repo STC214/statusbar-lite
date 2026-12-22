@@ -28,6 +28,8 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     private int INK, MUTED, ACCENT, SURFACE, PAGE, BORDER;
     private SettingsApplication bridge;
     private LinearLayout content;
+    private ScrollView scroll;
+    private Button save, reset;
     private TextView status;
     private TextView heightValue;
     private CheckBox rows, seconds, speed, signalsLeft, darkMode;
@@ -47,23 +49,53 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         bridge = (SettingsApplication) getApplication();
         shownWrite = bridge.confirmedWrite();
         seenNotice = bridge.noticeId();
-        ScrollView scroll = new ScrollView(this);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(PAGE);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(PAGE);
         scroll.addView(content);
-        setContentView(scroll);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout footer = buildSaveBar();
+        page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        setContentView(page);
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
                 | android.view.WindowInsets.Type.displayCutout());
-            content.setPadding(dp(18) + safe.left, dp(14) + safe.top,
-                dp(18) + safe.right, dp(24) + safe.bottom);
+            content.setPadding(dp(18) + safe.left, dp(14) + safe.top, dp(18) + safe.right, dp(12));
+            footer.setPadding(dp(18) + safe.left, dp(8), dp(18) + safe.right, dp(10) + safe.bottom);
             return insets;
         });
+        page.requestApplyInsets();
         build();
-        if (state != null) restoreDraft(state);
+        if (state != null) {
+            restoreDraft(state);
+            scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll_y")));
+        }
         bridge.observe(this);
+    }
+
+    private LinearLayout buildSaveBar() {
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setBackgroundColor(SURFACE);
+        footer.setPadding(dp(18), dp(8), dp(18), dp(10));
+        footer.setElevation(dp(3));
+        int fill = dark ? ACCENT : Color.rgb(177, 63, 42);
+        int foreground = dark ? PAGE : Color.WHITE;
+        save = restartDialogButton("保存设置", foreground, fill, Color.TRANSPARENT);
+        var states = new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled}, shape(PAGE, 14, BORDER));
+        states.addState(new int[0], save.getBackground());
+        save.setBackground(states);
+        save.setTextColor(new android.content.res.ColorStateList(
+            new int[][]{new int[]{-android.R.attr.state_enabled}, new int[0]}, new int[]{MUTED, foreground}));
+        save.setOnClickListener(view -> bridge.save(draft(), false));
+        footer.addView(save, new LinearLayout.LayoutParams(-1, -2));
+        return footer;
     }
 
     private void build() {
@@ -105,9 +137,11 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
 
         LinearLayout layout = section("布局与网速");
         rows = toggle(layout, "双排状态栏", "为主状态栏增加第二排布局");
-        rows.setOnCheckedChangeListener((button, checked) -> { if (!rendering) { dirty = true; speed.setEnabled(checked); } });
+        watch(rows);
         LinearLayout heightLine = new LinearLayout(this);
         heightLine.setGravity(Gravity.CENTER_VERTICAL);
+        heightLine.setMinimumHeight(dp(48));
+        heightLine.setPadding(dp(4), dp(6), dp(4), dp(6));
         heightLine.addView(text("状态栏高度", 14, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
         heightValue = text("38 dp", 13, ACCENT, true);
         heightLine.addView(heightValue);
@@ -122,19 +156,19 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
             public void onStopTrackingTouch(SeekBar bar) {}
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
                 heightValue.setText((34 + value) + " dp");
-                if (user && !rendering) dirty = true;
+                if (user) draftChanged();
             }
         });
         layout.addView(height);
         signalsLeft = toggle(layout, "Wi-Fi 与移动信号移至左侧", "将连接图标放到时钟旁，为右侧状态图标留出空间");
-        signalsLeft.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        watch(signalsLeft);
         speed = toggle(layout, "网速移至第二排", "在右侧第二排显示系统原生实时网速");
-        speed.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        watch(speed);
         content.addView(layout, spaced());
         LinearLayout positions = section("状态栏图标移至左侧");
         for (String[] option : Policy.LEFT_OPTIONS) {
             CheckBox check = toggle(positions, option[1], "在解锁状态下显示在时钟旁");
-            check.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+            watch(check);
             leftIcons.put(option[0], check);
         }
         content.addView(positions, spaced());
@@ -153,42 +187,23 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
 
         LinearLayout clock = section("时钟");
         seconds = toggle(clock, "显示时钟秒数", "秒数随系统时钟更新");
-        seconds.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+        watch(seconds);
         content.addView(clock, spaced());
 
         LinearLayout system = section("状态栏图标");
-        system.addView(text("解除选中图标的显示限制；是否出现仍由系统状态决定。", 12, MUTED, false));
+        TextView explanation = text("解除选中图标的显示限制；是否出现仍由系统状态决定。", 12, MUTED, false);
+        explanation.setPadding(0, 0, 0, dp(4));
+        system.addView(explanation);
         for (String[] option : Policy.OPTIONS) {
-            CheckBox check = new CheckBox(this);
-            check.setText(option[1]);
-            check.setTextColor(INK);
-            check.setTextSize(14);
-            check.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-            check.setPadding(dp(2), dp(1), 0, dp(1));
-            check.setOnCheckedChangeListener((button, checked) -> { if (!rendering) dirty = true; });
+            CheckBox check = toggle(system, option[1], null);
+            watch(check);
             icons.put(option[0], check);
-            system.addView(check);
         }
         content.addView(system, spaced());
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        Button reset = new Button(this);
-        reset.setText("恢复默认");
-        reset.setTextColor(INK);
-        reset.setAllCaps(false);
-        reset.setBackground(shape(dark ? Color.rgb(55, 58, 66) : Color.rgb(232, 235, 240), 16, BORDER));
+        reset = restartDialogButton("恢复默认", INK, SURFACE, MUTED);
         reset.setOnClickListener(view -> bridge.save(new Policy.Config(false, 38, false, Set.of(), false), true));
-        actions.addView(reset, new LinearLayout.LayoutParams(0, -2, 1));
-        Button save = new Button(this);
-        save.setText("保存设置");
-        save.setTextColor(Color.WHITE);
-        save.setBackground(shape(ACCENT, 16, ACCENT));
-        save.setOnClickListener(view -> bridge.save(draft(), false));
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(48), 1);
-        saveParams.leftMargin = dp(10);
-        actions.addView(save, saveParams);
-        content.addView(actions, spaced());
+        content.addView(reset, spaced());
     }
 
     private void confirmSystemUiRestart() {
@@ -287,7 +302,11 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     private LinearLayout section(String heading) {
         LinearLayout box = card();
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(text(heading, 16, INK, true));
+        TextView title = text(heading, 16, INK, true);
+        title.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+        titleParams.bottomMargin = dp(8);
+        box.addView(title, titleParams);
         return box;
     }
     private void applyPalette() {
@@ -305,20 +324,55 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     private CheckBox toggle(LinearLayout parent, String label, String hint) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.setFocusable(false);
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         words.addView(text(label, 14, INK, true));
-        words.addView(text(hint, 12, MUTED, false));
+        if (hint != null) {
+            LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+            hintParams.topMargin = dp(4);
+            words.addView(text(hint, 12, MUTED, false), hintParams);
+        }
+        words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         CheckBox check = new CheckBox(this);
+        check.setContentDescription(hint == null ? label : label + "，" + hint);
         check.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         row.addView(check);
         parent.addView(row);
+        row.setOnClickListener(view -> { if (check.isEnabled()) check.performClick(); });
+        row.setFocusable(false);
         return check;
+    }
+    private void watch(CheckBox check) {
+        check.setOnCheckedChangeListener((button, checked) -> draftChanged());
+    }
+    private void draftChanged() {
+        if (rendering) return;
+        dirty = !draft().equals(bridge.confirmed());
+        updateActions();
+    }
+    private void updateActions() {
+        boolean busy = bridge.busy();
+        boolean ready = bridge.connected() && !busy;
+        save.setText(busy ? "保存中…" : !bridge.connected() ? "等待框架连接" : "保存设置");
+        save.setEnabled(ready && dirty);
+        reset.setEnabled(ready);
+        rows.setEnabled(!busy);
+        seconds.setEnabled(!busy);
+        signalsLeft.setEnabled(!busy);
+        height.setEnabled(!busy);
+        speed.setEnabled(!busy && rows.isChecked());
+        darkMode.setEnabled(!busy);
+        icons.values().forEach(check -> check.setEnabled(!busy));
+        leftIcons.values().forEach(check -> check.setEnabled(!busy));
     }
     private LinearLayout card() {
         LinearLayout box = new LinearLayout(this);
-        box.setPadding(dp(16), dp(15), dp(16), dp(15));
+        box.setPadding(dp(16), dp(16), dp(16), dp(16));
         box.setBackground(shape(SURFACE, 20, BORDER));
         return box;
     }
@@ -359,6 +413,7 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
     }
     @Override public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out); out.putBoolean("dirty", dirty);
+        out.putInt("scroll_y", scroll.getScrollY());
         Policy.Config c = draft(); out.putBoolean("rows", c.rows()); out.putInt("height", c.height());
         out.putBoolean("seconds", c.seconds()); out.putBoolean("speed", c.speedSecondRow());
         out.putBoolean("signals_left", c.signalsLeft());
@@ -379,5 +434,7 @@ public final class SettingsActivity extends Activity implements SettingsApplicat
         if (!bridge.busy() && (!dirty || bridge.confirmedWrite() != shownWrite)) {
             render(bridge.confirmed()); dirty = false; shownWrite = bridge.confirmedWrite();
         }
+        if (dirty && draft().equals(bridge.confirmed())) dirty = false;
+        updateActions();
     }
 }
