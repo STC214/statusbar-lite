@@ -105,6 +105,14 @@ final class Policy {
         return activeHome && primary && portrait;
     }
 
+    record RowWidth(int width, float weight) {}
+
+    // The wrapper is the native cutout target while rows are mounted. Carry back its
+    // newer horizontal constraint only; the original height and margins are not ours.
+    static RowWidth restoredRowWidth(RowWidth original, RowWidth mounted, RowWidth latestOwned) {
+        return latestOwned == null || latestOwned.equals(mounted) ? original : latestOwned;
+    }
+
     static boolean notificationParent(Object candidate, Object left, Object right) {
         return candidate != null && (candidate == left || candidate == right);
     }

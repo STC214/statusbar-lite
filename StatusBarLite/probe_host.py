@@ -64,10 +64,10 @@ details = {
 
 with tempfile.TemporaryDirectory(prefix="statusbar-host-") as directory:
     apk = Path(directory, "MiuiSystemUI.apk")
-    paths = subprocess.check_output(adb + ["shell", "pm", "path", "com.android.systemui"], text=True).splitlines()
+    paths = subprocess.check_output(adb + ["shell", "pm", "path", "com.android.systemui"], encoding="utf-8").splitlines()
     app = next(line for line in paths if line.startswith("package:") and line.endswith("/MiuiSystemUI.apk"))
-    sdk = subprocess.check_output(adb + ["shell", "getprop", "ro.build.version.sdk"], text=True).strip()
-    package = subprocess.check_output(adb + ["shell", "dumpsys", "package", "com.android.systemui"], text=True)
+    sdk = subprocess.check_output(adb + ["shell", "getprop", "ro.build.version.sdk"], encoding="utf-8").strip()
+    package = subprocess.check_output(adb + ["shell", "dumpsys", "package", "com.android.systemui"], encoding="utf-8")
     version = re.search(r"\bversionCode=(\d+)", package)
     if sdk != "37" or version is None or int(version.group(1)) <= 0:
         raise SystemExit(f"Unsupported phone baseline: SDK={sdk}; SystemUI versionCode={version.group(1) if version else '?'}")

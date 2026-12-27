@@ -58,6 +58,17 @@ public final class PolicyTest {
         check(!Policy.resizeWindow(true, false, true) && !Policy.resizeWindow(true, true, false),
             "secondary display and landscape keep native height");
         check(Policy.resizeWindow(true, true, true), "active primary portrait layout enlarges window");
+        var weighted = new Policy.RowWidth(0, 1f);
+        var wrap = new Policy.RowWidth(-2, 0f);
+        var fixed = new Policy.RowWidth(420, 0f);
+        check(Policy.restoredRowWidth(weighted, weighted, wrap).equals(wrap),
+            "leaving dual rows restores the latest native WRAP_CONTENT instead of stale zero width");
+        check(Policy.restoredRowWidth(wrap, wrap, weighted).equals(weighted),
+            "zero width with a native weight remains valid after restoring the row");
+        check(Policy.restoredRowWidth(fixed, weighted, weighted).equals(fixed),
+            "unchanged wrapper constraint does not override independently updated original params");
+        check(Policy.restoredRowWidth(fixed, weighted, null).equals(fixed),
+            "detached or replaced wrappers cannot overwrite native layout");
         Object left = new Object(), right = new Object();
         check(Policy.notificationParent(left, left, right) && Policy.notificationParent(right, left, right),
             "both native parents accepted without assuming LinearLayout");

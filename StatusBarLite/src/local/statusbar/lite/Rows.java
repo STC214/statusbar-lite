@@ -132,7 +132,7 @@ final class Rows {
                 Object result = chain.proceed();
                 if (ready && chain.getThisObject() instanceof View view) {
                     Layout layout = find(view);
-                    if (layout != null) layout.fit();
+                    if (layout != null) layout.nativeCutoutUpdated();
                 }
                 return result;
             }));
@@ -238,6 +238,8 @@ final class Rows {
         private final List<Position> notifications;
         private final LinearLayout leftWrapper, rightWrapper, second;
         private final FrameLayout secondRight;
+        private final Object originalLeftTag;
+        private Policy.RowWidth measuredLeft, measuredRight;
         private NetworkSpeedRow.Placement speedPlacement;
 
         Layout(View root, LinearLayout parent, LinearLayout left, View right, List<Position> notifications) {
@@ -245,7 +247,7 @@ final class Rows {
             this.left = new Position(left, parent);
             this.right = new Position(right, parent);
             this.notifications = notifications;
-            left.setTag(SignalLeft.BASE_TAG);
+            originalLeftTag = left.getTag();
             leftWrapper = new LinearLayout(root.getContext());
             rightWrapper = new LinearLayout(root.getContext());
             second = new LinearLayout(root.getContext());
@@ -258,6 +260,8 @@ final class Rows {
         void apply() throws IllegalAccessException {
             replace(left, leftWrapper);
             replace(right, rightWrapper);
+            measuredLeft = rowWidth(leftWrapper);
+            measuredRight = rowWidth(rightWrapper);
             leftWrapper.addView(left.view, row());
             leftWrapper.addView(second, row());
             rightWrapper.addView(right.view, row());
@@ -276,6 +280,7 @@ final class Rows {
             }
             leftField.set(root, leftWrapper);
             rightField.set(root, rightWrapper);
+            left.view.setTag(SignalLeft.BASE_TAG);
             root.addOnAttachStateChangeListener(this);
             attachSpeed();
             fit();
@@ -320,16 +325,46 @@ final class Rows {
             }
         }
 
+        void nativeCutoutUpdated() throws IllegalAccessException {
+            fit();
+            Policy.RowWidth latestLeft = ownedWidth(left, leftWrapper, leftField);
+            Policy.RowWidth latestRight = ownedWidth(right, rightWrapper, rightField);
+            // The host may mutate the existing LayoutParams directly without requesting
+            // a new child measure. Refresh only the rows whose constraints changed.
+            if (latestLeft != null && !latestLeft.equals(measuredLeft)) {
+                measuredLeft = latestLeft;
+                left.view.requestLayout();
+            }
+            if (latestRight != null && !latestRight.equals(measuredRight)) {
+                measuredRight = latestRight;
+                right.view.requestLayout();
+            }
+        }
+
+        private Policy.RowWidth ownedWidth(Position position, LinearLayout wrapper, Field field)
+            throws IllegalAccessException {
+            return field.get(root) == wrapper && wrapper.getParent() == position.parent
+                && position.view.getParent() == wrapper ? rowWidth(wrapper) : null;
+        }
+
         void restore() throws IllegalAccessException {
+            // Capture while the host fields and parents still identify our wrappers.
+            Policy.RowWidth restoreLeft = ownedWidth(left, leftWrapper, leftField);
+            Policy.RowWidth restoreRight = ownedWidth(right, rightWrapper, rightField);
             detachSpeed();
             root.removeOnAttachStateChangeListener(this);
+            if (SignalLeft.BASE_TAG.equals(left.view.getTag())) left.view.setTag(originalLeftTag);
             if (leftField.get(root) == leftWrapper) leftField.set(root, left.view);
             if (rightField.get(root) == rightWrapper) rightField.set(root, right.view);
             detach(leftWrapper);
             detach(rightWrapper);
             List<Position> wings = new ArrayList<>(List.of(left, right));
             wings.sort(Comparator.comparingInt(p -> p.index));
-            for (Position wing : wings) wing.restore(wing == left ? leftWrapper : rightWrapper);
+            for (Position wing : wings) {
+                boolean isLeft = wing == left;
+                wing.restoreWidth(isLeft ? restoreLeft : restoreRight);
+                wing.restore(isLeft ? leftWrapper : rightWrapper);
+            }
             for (Position node : notifications.stream().sorted(Comparator.comparingInt(p -> p.index)).toList()) node.restore(second);
         }
     }
@@ -351,6 +386,14 @@ final class Rows {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
     }
 
+    private static Policy.RowWidth rowWidth(View view) {
+        return view.getLayoutParams() instanceof LinearLayout.LayoutParams params ? rowWidth(params) : null;
+    }
+
+    private static Policy.RowWidth rowWidth(LinearLayout.LayoutParams params) {
+        return new Policy.RowWidth(params.width, params.weight);
+    }
+
     private static void detach(View view) {
         if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);
     }
@@ -360,11 +403,20 @@ final class Rows {
         final ViewGroup parent;
         final int index;
         final ViewGroup.LayoutParams params;
+        final Policy.RowWidth mountedWidth;
         Position(View view, ViewGroup parent) {
             this.view = view;
             this.parent = parent;
             this.index = parent.indexOfChild(view);
             this.params = view.getLayoutParams();
+            this.mountedWidth = rowWidth(view);
+        }
+        void restoreWidth(Policy.RowWidth latest) {
+            if (params instanceof LinearLayout.LayoutParams layout) {
+                Policy.RowWidth width = Policy.restoredRowWidth(rowWidth(layout), mountedWidth, latest);
+                layout.width = width.width();
+                layout.weight = width.weight();
+            }
         }
         void restore(ViewGroup ownedParent) {
             if (view.getParent() == parent) return;
